@@ -1,5 +1,6 @@
 package com.apmosys.kubernetes.service;
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.aggregations.DateHistogramBucket;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
@@ -60,19 +61,19 @@ public class UsageChartService {
     /* ================= cluster overview ================= */
 
     /** CPU %, memory %, pod restarts per bucket, plus the top pods by CPU and memory. */
-    public Map<String, Object> getClusterUsage(String node, String st, String et, String resolution, String aggregation)
+    public Map<String, Object> getClusterUsage(Scope scope, String st, String et, String resolution, String aggregation)
             throws IOException {
         Window w = window(st, et, resolution, aggregation);
-        Allocation allocation = allocation(node, st, et);
+        Allocation allocation = allocation(scope, st, et);
 
         Map<String, Map<String, Object>> points = new TreeMap<>();
-        addNodeUsage(points, node, w);
-        Query containers = tableQuery(node, w.start(), w.end(), "kubernetes.state_container", null, null);
+        addNodeUsage(points, scope, w);
+        Query containers = tableQuery(scope, w.start(), w.end(), "kubernetes.state_container", null, null);
         add(points, "pod_restarts", deltas(sums(containers, "container.id", RESTARTS, w)));
         percentOf(points, "cpu_usage_nanocores", "cpu_pct_of_allocatable", allocation.cpuCores() == null ? null : allocation.cpuCores() * 1e9);
         percentOf(points, "memory_working_set_bytes", "memory_pct_of_allocatable", allocation.memoryBytes());
 
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, null, null);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, null, null);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("series", finish(points, w, List.of("cpu_usage_nanocores", "cpu_pct_of_allocatable",
                 "memory_working_set_bytes", "memory_pct_of_allocatable", "pod_restarts")));
@@ -84,19 +85,19 @@ public class UsageChartService {
     /* ================= nodes page (resource analysis) ================= */
 
     /** Usage, requests and limits as % of allocatable, plus pods against pod capacity. */
-    public Map<String, Object> getNodesUsage(String node, String st, String et, String resolution, String aggregation)
+    public Map<String, Object> getNodesUsage(Scope scope, String st, String et, String resolution, String aggregation)
             throws IOException {
         Window w = window(st, et, resolution, aggregation);
-        Allocation allocation = allocation(node, st, et);
+        Allocation allocation = allocation(scope, st, et);
 
         Map<String, Map<String, Object>> points = new TreeMap<>();
-        addNodeUsage(points, node, w);
-        Query containers = tableQuery(node, w.start(), w.end(), "kubernetes.state_container", null, null);
+        addNodeUsage(points, scope, w);
+        Query containers = tableQuery(scope, w.start(), w.end(), "kubernetes.state_container", null, null);
         add(points, "cpu_requests_cores", sums(containers, "container.id", "kubernetes.container.cpu.request.cores", w));
         add(points, "cpu_limits_cores", sums(containers, "container.id", "kubernetes.container.cpu.limit.cores", w));
         add(points, "memory_requests_bytes", sums(containers, "container.id", "kubernetes.container.memory.request.bytes", w));
         add(points, "memory_limits_bytes", sums(containers, "container.id", "kubernetes.container.memory.limit.bytes", w));
-        add(points, "pods", distinctPerBucket(tableQuery(node, w.start(), w.end(), "kubernetes.pod", null, null), POD, w));
+        add(points, "pods", distinctPerBucket(tableQuery(scope, w.start(), w.end(), "kubernetes.pod", null, null), POD, w));
 
         Double cpuNano = allocation.cpuCores() == null ? null : allocation.cpuCores() * 1e9;
         percentOf(points, "cpu_usage_nanocores", "cpu_usage_pct", cpuNano);
@@ -115,19 +116,19 @@ public class UsageChartService {
 
     /* ================= node details ================= */
 
-    public Map<String, Object> getNodeUsage(String node, String st, String et, String resolution, String aggregation)
+    public Map<String, Object> getNodeUsage(Scope scope, String st, String et, String resolution, String aggregation)
             throws IOException {
         Window w = window(st, et, resolution, aggregation);
-        Allocation allocation = allocation(node, st, et);
+        Allocation allocation = allocation(scope, st, et);
 
         Map<String, Map<String, Object>> points = new TreeMap<>();
-        addNodeUsage(points, node, w);
-        Query nodeQuery = tableQuery(node, w.start(), w.end(), "kubernetes.node", null, null);
+        addNodeUsage(points, scope, w);
+        Query nodeQuery = tableQuery(scope, w.start(), w.end(), "kubernetes.node", null, null);
         add(points, "filesystem_used_bytes", sums(nodeQuery, NODE, "kubernetes.node.fs.used.bytes", w));
         add(points, "filesystem_capacity_bytes", sums(nodeQuery, NODE, "kubernetes.node.fs.capacity.bytes", w));
         add(points, "network_rx_bytes_per_sec", rates(sums(nodeQuery, NODE, "kubernetes.node.network.rx.bytes", w), w.seconds()));
         add(points, "network_tx_bytes_per_sec", rates(sums(nodeQuery, NODE, "kubernetes.node.network.tx.bytes", w), w.seconds()));
-        add(points, "pods", distinctPerBucket(tableQuery(node, w.start(), w.end(), "kubernetes.pod", null, null), POD, w));
+        add(points, "pods", distinctPerBucket(tableQuery(scope, w.start(), w.end(), "kubernetes.pod", null, null), POD, w));
 
         percentOf(points, "cpu_usage_nanocores", "cpu_pct_of_allocatable", allocation.cpuCores() == null ? null : allocation.cpuCores() * 1e9);
         percentOf(points, "memory_working_set_bytes", "memory_pct_of_allocatable", allocation.memoryBytes());
@@ -146,12 +147,12 @@ public class UsageChartService {
 
     /* ================= namespace details ================= */
 
-    public Map<String, Object> getNamespaceUsage(String node, String st, String et, String resolution, String aggregation,
+    public Map<String, Object> getNamespaceUsage(Scope scope, String st, String et, String resolution, String aggregation,
                                                  String namespace) throws IOException {
         Window w = window(st, et, resolution, aggregation);
-        Allocation allocation = allocation(node, st, et);
+        Allocation allocation = allocation(scope, st, et);
 
-        Query q = tableQuery(node, w.start(), w.end(), "kubernetes.pod", List.of(namespace), null);
+        Query q = tableQuery(scope, w.start(), w.end(), "kubernetes.pod", List.of(namespace), null);
         Map<String, Map<String, Object>> points = new TreeMap<>();
         add(points, "cpu_usage_nanocores", gauges(q, POD, "kubernetes.pod.cpu.usage.nanocores", w));
         add(points, "memory_working_set_bytes", gauges(q, POD, "kubernetes.pod.memory.working_set.bytes", w));
@@ -170,22 +171,22 @@ public class UsageChartService {
 
     /* ================= workload details ================= */
 
-    public Map<String, Object> getWorkloadUsage(String node, String st, String et, String resolution, String aggregation,
+    public Map<String, Object> getWorkloadUsage(Scope scope, String st, String et, String resolution, String aggregation,
                                                 String namespace, String name, String type) throws IOException {
-        List<String> podNames = workloadTableService.getWorkloadPods(node, st, et, namespace, name, type).stream()
+        List<String> podNames = workloadTableService.getWorkloadPods(scope, st, et, namespace, name, type).stream()
                 .map(p -> String.valueOf(p.get("name"))).toList();
-        return podCharts(node, st, et, resolution, aggregation, namespace, podNames);
+        return podCharts(scope, st, et, resolution, aggregation, namespace, podNames);
     }
 
     /* ================= pod details ================= */
 
-    public Map<String, Object> getPodUsage(String node, String st, String et, String resolution, String aggregation,
+    public Map<String, Object> getPodUsage(Scope scope, String st, String et, String resolution, String aggregation,
                                            String namespace, String pod) throws IOException {
-        return podCharts(node, st, et, resolution, aggregation, namespace, List.of(pod));
+        return podCharts(scope, st, et, resolution, aggregation, namespace, List.of(pod));
     }
 
     /** Usage summed over the given pods, as % of the requests of their containers. */
-    private Map<String, Object> podCharts(String node, String st, String et, String resolution, String aggregation, String namespace,
+    private Map<String, Object> podCharts(Scope scope, String st, String et, String resolution, String aggregation, String namespace,
                                           List<String> pods) throws IOException {
         Map<String, Object> result = new LinkedHashMap<>();
         if (pods.isEmpty()) {       // an empty pod list would select the whole namespace
@@ -193,9 +194,9 @@ public class UsageChartService {
             return result;
         }
         Window w = window(st, et, resolution, aggregation);
-        Requests requests = requests(containerTableService.getContainers(node, st, et, List.of(namespace), pods));
+        Requests requests = requests(containerTableService.getContainers(scope, st, et, List.of(namespace), pods));
 
-        Query q = tableQuery(node, w.start(), w.end(), "kubernetes.pod", List.of(namespace), pods);
+        Query q = tableQuery(scope, w.start(), w.end(), "kubernetes.pod", List.of(namespace), pods);
         Map<String, Map<String, Object>> points = new TreeMap<>();
         add(points, "cpu_usage_nanocores", gauges(q, POD, "kubernetes.pod.cpu.usage.nanocores", w));
         add(points, "memory_working_set_bytes", gauges(q, POD, "kubernetes.pod.memory.working_set.bytes", w));
@@ -236,8 +237,8 @@ public class UsageChartService {
         return "none";
     }
 
-    private Allocation allocation(String node, String st, String et) throws IOException {
-        List<Map<String, Object>> states = nodeTableService.nodeStates(node, st, et);
+    private Allocation allocation(Scope scope, String st, String et) throws IOException {
+        List<Map<String, Object>> states = nodeTableService.nodeStates(scope, st, et);
         return new Allocation(sum(states, "cpuAllocatable"), sum(states, "memoryAllocatable"), sum(states, "podsAllocatable"));
     }
 
@@ -265,8 +266,8 @@ public class UsageChartService {
         return EsLatest.sumPerBucket(client, index, query, entity, field, w.start(), w.end(), w.interval(), w.aggregation());
     }
 
-    private void addNodeUsage(Map<String, Map<String, Object>> points, String node, Window w) throws IOException {
-        Query q = tableQuery(node, w.start(), w.end(), "kubernetes.node", null, null);
+    private void addNodeUsage(Map<String, Map<String, Object>> points, Scope scope, Window w) throws IOException {
+        Query q = tableQuery(scope, w.start(), w.end(), "kubernetes.node", null, null);
         add(points, "cpu_usage_nanocores", gauges(q, NODE, "kubernetes.node.cpu.usage.nanocores", w));
         add(points, "memory_working_set_bytes", gauges(q, NODE, "kubernetes.node.memory.workingset.bytes", w));
     }

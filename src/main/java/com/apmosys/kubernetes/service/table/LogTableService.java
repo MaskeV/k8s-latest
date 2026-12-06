@@ -1,5 +1,6 @@
 package com.apmosys.kubernetes.service.table;
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.query_dsl.Query;
@@ -29,10 +30,10 @@ public class LogTableService {
 
     /** Newest log lines first, for the whole selected time range. */
     @SuppressWarnings("rawtypes")
-    public List<Map<String, Object>> getLogs(String node, String st, String et, List<String> namespaces,
+    public List<Map<String, Object>> getLogs(Scope scope, String st, String et, List<String> namespaces,
                                              List<String> pods, Integer size) throws IOException {
 
-        Query query = tableQuery(node, CommonUtils.parseInstant(st), CommonUtils.parseInstant(et),
+        Query query = tableQuery(scope, CommonUtils.parseInstant(st), CommonUtils.parseInstant(et),
                 "kubernetes.container_logs", namespaces, pods);
         int limit = size == null || size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
 

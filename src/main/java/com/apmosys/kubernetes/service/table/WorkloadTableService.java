@@ -1,6 +1,7 @@
 package com.apmosys.kubernetes.service.table;
 
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -23,13 +24,13 @@ public class WorkloadTableService {
     @Value("${elasticsearch.metricsindex}")
     private String index;
 
-    public List<Map<String, Object>> getWorkloads(String node, String st, String et,
+    public List<Map<String, Object>> getWorkloads(Scope scope, String st, String et,
                                                   List<String> namespaces) throws IOException {
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, namespaces, null);
-        List<Map<String, Object>> replicaSets = replicaSets(node, st, et, namespaces);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
+        List<Map<String, Object>> replicaSets = replicaSets(scope, st, et, namespaces);
         List<Map<String, Object>> rows = new ArrayList<>();
 
-        for (Map<String, Object> d : latestRows(client, index, node, st, et,
+        for (Map<String, Object> d : latestRows(client, index, scope, st, et,
                 "kubernetes.state_deployment", namespaces, null,
                 keys("namespace", "kubernetes.namespace", "name", "kubernetes.deployment.name"),
                 Map.of("desired", "kubernetes.deployment.replicas.desired",
@@ -38,7 +39,7 @@ public class WorkloadTableService {
             rows.add(workload("Deployment", d, podsOf("Deployment", d, pods, replicaSets)));
         }
 
-        for (Map<String, Object> d : latestRows(client, index, node, st, et,
+        for (Map<String, Object> d : latestRows(client, index, scope, st, et,
                 "kubernetes.state_daemonset", namespaces, null,
                 keys("namespace", "kubernetes.namespace", "name", "kubernetes.daemonset.name"),
                 Map.of("desired", "kubernetes.daemonset.replicas.desired",
@@ -58,13 +59,13 @@ public class WorkloadTableService {
     }
 
     /** Pods of one workload. type: Deployment (default), DaemonSet or ReplicaSet. */
-    public List<Map<String, Object>> getWorkloadPods(String node, String st, String et, String namespace,
+    public List<Map<String, Object>> getWorkloadPods(Scope scope, String st, String et, String namespace,
                                                      String name, String type) throws IOException {
         List<String> namespaces = List.of(namespace);
         String workloadType = normalizeType(type);
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, namespaces, null);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
         List<Map<String, Object>> replicaSets = "DaemonSet".equals(workloadType)
-                ? List.of() : replicaSets(node, st, et, namespaces);
+                ? List.of() : replicaSets(scope, st, et, namespaces);
         Map<String, Object> workload = new HashMap<>();
         workload.put("namespace", namespace);
         workload.put("name", name);
@@ -73,9 +74,9 @@ public class WorkloadTableService {
 
     /* ---------- helpers ---------- */
 
-    private List<Map<String, Object>> replicaSets(String node, String st, String et,
+    private List<Map<String, Object>> replicaSets(Scope scope, String st, String et,
                                                   List<String> namespaces) throws IOException {
-        return latestRows(client, index, node, st, et,
+        return latestRows(client, index, scope, st, et,
                 "kubernetes.state_replicaset", namespaces, null,
                 keys("namespace", "kubernetes.namespace", "name", "kubernetes.replicaset.name"),
                 Map.of("deployment", "kubernetes.deployment.name",

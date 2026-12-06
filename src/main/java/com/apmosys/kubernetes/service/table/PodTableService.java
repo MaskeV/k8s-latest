@@ -2,6 +2,7 @@ package com.apmosys.kubernetes.service.table;
 
 
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,21 +23,21 @@ public class PodTableService {
     @Value("${elasticsearch.metricsindex}")
     private String index;
 
-    public List<Map<String, Object>> getPods(String node, String st, String et,
+    public List<Map<String, Object>> getPods(Scope scope, String st, String et,
                                              List<String> namespaces, List<String> pods) throws IOException {
 
         LinkedHashMap<String, String> keys = keys(
                 "namespace", "kubernetes.namespace",
                 "name", "kubernetes.pod.name");
 
-        List<Map<String, Object>> rows = latestRows(client, index, node, st, et,
+        List<Map<String, Object>> rows = latestRows(client, index, scope, st, et,
                 "kubernetes.state_pod", namespaces, pods, keys,
                 Map.of("status", "kubernetes.pod.status.phase",
                         "ip", "kubernetes.pod.ip",
                         "node", "kubernetes.node.name",
                         "replicaSet", "kubernetes.replicaset.name"));
 
-        Map<String, Map<String, Object>> usage = indexBy(latestRows(client, index, node, st, et,
+        Map<String, Map<String, Object>> usage = indexBy(latestRows(client, index, scope, st, et,
                         "kubernetes.pod", namespaces, pods, keys,
                         Map.of("cpuNanocores", "kubernetes.pod.cpu.usage.nanocores",
                                 "memoryBytes", "kubernetes.pod.memory.working_set.bytes",
@@ -45,7 +46,7 @@ public class PodTableService {
 
         // ready count and restarts come from the pod's containers
         Map<String, List<Map<String, Object>>> containers = new HashMap<>();
-        for (Map<String, Object> c : containerTableService.getContainers(node, st, et, namespaces, pods)) {
+        for (Map<String, Object> c : containerTableService.getContainers(scope, st, et, namespaces, pods)) {
             if (!"init".equals(c.get("type"))) {
                 containers.computeIfAbsent(id(c, "namespace", "pod"), k -> new ArrayList<>()).add(c);
             }
@@ -70,9 +71,9 @@ public class PodTableService {
     }
 
     /** Volumes of the selected pod(s). Only name and size are collected. */
-    public List<Map<String, Object>> getPodVolumes(String node, String st, String et,
+    public List<Map<String, Object>> getPodVolumes(Scope scope, String st, String et,
                                                    List<String> namespaces, List<String> pods) throws IOException {
-        List<Map<String, Object>> rows = latestRows(client, index, node, st, et,
+        List<Map<String, Object>> rows = latestRows(client, index, scope, st, et,
                 "kubernetes.volume", namespaces, pods,
                 keys("namespace", "kubernetes.namespace",
                         "pod", "kubernetes.pod.name",

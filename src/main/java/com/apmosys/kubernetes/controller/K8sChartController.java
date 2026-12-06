@@ -1,5 +1,6 @@
 package com.apmosys.kubernetes.controller;
 
+import com.apmosys.kubernetes.service.ClusterResolver;
 import com.apmosys.kubernetes.service.UsageChartService;
 import com.apmosys.kubernetes.util.ServiceResponse;
 import lombok.RequiredArgsConstructor;
@@ -9,7 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import java.io.IOException;
 
 /**
- * Chart APIs. All GET, hostName / st / et as everywhere.
+ * Chart APIs, all GET. Cluster pages send "cluster", node details sends "node".
  * resolution (optional): chart step. aggregation (optional): none (default) | avg | max, applied to CPU and memory.
  */
 @RestController
@@ -18,52 +19,53 @@ import java.io.IOException;
 @RequiredArgsConstructor
 public class K8sChartController {
 
+    private final ClusterResolver resolver;
     private final UsageChartService charts;
 
     @GetMapping("/cluster")
-    public ResponseEntity<ServiceResponse> cluster(@RequestParam String hostName, @RequestParam String st,
+    public ResponseEntity<ServiceResponse> cluster(@RequestParam String cluster, @RequestParam String st,
             @RequestParam String et, @RequestParam(required = false) String resolution,
             @RequestParam(required = false) String aggregation) throws IOException {
-        return ok(charts.getClusterUsage(hostName, st, et, resolution, aggregation));
+        return ok(charts.getClusterUsage(resolver.cluster(cluster), st, et, resolution, aggregation));
     }
 
     @GetMapping("/nodes")
-    public ResponseEntity<ServiceResponse> nodes(@RequestParam String hostName, @RequestParam String st,
+    public ResponseEntity<ServiceResponse> nodes(@RequestParam String cluster, @RequestParam String st,
             @RequestParam String et, @RequestParam(required = false) String resolution,
             @RequestParam(required = false) String aggregation) throws IOException {
-        return ok(charts.getNodesUsage(hostName, st, et, resolution, aggregation));
+        return ok(charts.getNodesUsage(resolver.cluster(cluster), st, et, resolution, aggregation));
     }
 
     @GetMapping("/node")
-    public ResponseEntity<ServiceResponse> node(@RequestParam String hostName, @RequestParam String st,
+    public ResponseEntity<ServiceResponse> node(@RequestParam String node, @RequestParam String st,
             @RequestParam String et, @RequestParam(required = false) String resolution,
             @RequestParam(required = false) String aggregation) throws IOException {
-        return ok(charts.getNodeUsage(hostName, st, et, resolution, aggregation));
+        return ok(charts.getNodeUsage(resolver.node(node), st, et, resolution, aggregation));
     }
 
     @GetMapping("/namespace")
-    public ResponseEntity<ServiceResponse> namespace(@RequestParam String hostName, @RequestParam String st,
+    public ResponseEntity<ServiceResponse> namespace(@RequestParam String cluster, @RequestParam String st,
             @RequestParam String et, @RequestParam String namespace,
             @RequestParam(required = false) String resolution,
             @RequestParam(required = false) String aggregation) throws IOException {
-        return ok(charts.getNamespaceUsage(hostName, st, et, resolution, aggregation, namespace));
+        return ok(charts.getNamespaceUsage(resolver.cluster(cluster), st, et, resolution, aggregation, namespace));
     }
 
     /** kind: Deployment (default), DaemonSet, ReplicaSet. */
     @GetMapping("/workload")
-    public ResponseEntity<ServiceResponse> workload(@RequestParam String hostName, @RequestParam String st,
+    public ResponseEntity<ServiceResponse> workload(@RequestParam String cluster, @RequestParam String st,
             @RequestParam String et, @RequestParam String namespace, @RequestParam String name,
             @RequestParam(required = false) String kind, @RequestParam(required = false) String resolution,
             @RequestParam(required = false) String aggregation) throws IOException {
-        return ok(charts.getWorkloadUsage(hostName, st, et, resolution, aggregation, namespace, name, kind));
+        return ok(charts.getWorkloadUsage(resolver.cluster(cluster), st, et, resolution, aggregation, namespace, name, kind));
     }
 
     @GetMapping("/pod")
-    public ResponseEntity<ServiceResponse> pod(@RequestParam String hostName, @RequestParam String st,
+    public ResponseEntity<ServiceResponse> pod(@RequestParam String cluster, @RequestParam String st,
             @RequestParam String et, @RequestParam String namespace, @RequestParam String pod,
             @RequestParam(required = false) String resolution,
             @RequestParam(required = false) String aggregation) throws IOException {
-        return ok(charts.getPodUsage(hostName, st, et, resolution, aggregation, namespace, pod));
+        return ok(charts.getPodUsage(resolver.cluster(cluster), st, et, resolution, aggregation, namespace, pod));
     }
 
     private ResponseEntity<ServiceResponse> ok(Object data) {

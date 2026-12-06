@@ -1,5 +1,6 @@
 package com.apmosys.kubernetes.service.table;
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -20,7 +21,7 @@ public class ContainerTableService {
     private String index;
 
     /** One row per container: state from kube-state-metrics + usage from kubelet. */
-    public List<Map<String, Object>> getContainers(String node, String st, String et,
+    public List<Map<String, Object>> getContainers(Scope scope, String st, String et,
                                                    List<String> namespaces, List<String> pods) throws IOException {
 
         LinkedHashMap<String, String> keys = keys(
@@ -28,7 +29,7 @@ public class ContainerTableService {
                 "pod", "kubernetes.pod.name",
                 "name", "kubernetes.container.name");
 
-        List<Map<String, Object>> containers = latestRows(client, index, node, st, et,
+        List<Map<String, Object>> containers = latestRows(client, index, scope, st, et,
                 "kubernetes.state_container", namespaces, pods, keys,
                 Map.of("image", "container.image.name",
                         "type", "kubernetes.container.type",
@@ -41,7 +42,7 @@ public class ContainerTableService {
                         "memoryRequestBytes", "kubernetes.container.memory.request.bytes",
                         "memoryLimitBytes", "kubernetes.container.memory.limit.bytes"));
 
-        Map<String, Map<String, Object>> usage = indexBy(latestRows(client, index, node, st, et,
+        Map<String, Map<String, Object>> usage = indexBy(latestRows(client, index, scope, st, et,
                         "kubernetes.container", namespaces, pods, keys,
                         Map.of("cpuNanocores", "kubernetes.container.cpu.usage.nanocores",
                                 "memoryBytes", "kubernetes.container.memory.workingset.bytes")),

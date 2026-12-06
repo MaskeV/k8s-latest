@@ -20,22 +20,33 @@ public class TableHelper {
     private static final Duration LATEST_WINDOW = Duration.ofMinutes(5);
     private static final int MAX_BUCKETS = 1000;
 
-    /** Match kubernetes.node.name. Documents without that field (PVC, PV, service) match on host.name. */
-    public static Query nodeFilter(String node) {
-        Query byNode = Query.of(q -> q.term(t -> t.field("kubernetes.node.name").value(node)));
-        Query byHost = Query.of(q -> q.bool(b -> b
-                .mustNot(n -> n.exists(e -> e.field("kubernetes.node.name")))
-                .filter(f -> f.term(t -> t.field("host.name").value(node)))));
-        return Query.of(q -> q.bool(b -> b.should(byNode, byHost).minimumShouldMatch("1")));
+    /**
+     * Scope of a request.
+     * cluster scope (node == null): host.name is one of the cluster's host names.
+     * node scope: kubernetes.node.name is the node; documents without that field (PVC, PV, service)
+     * match on the node's host names instead.
+     */
+    public static Query nodeFilter(Scope scope) {
+        Query byHost = scope.hosts() == null || scope.hosts().isEmpty() ? null : termsFilter("host.name", scope.hosts());
+        if (scope.node() == null) {
+            return byHost != null ? byHost : Query.of(q -> q.matchNone(m -> m));
+        }
+        Query byNode = Query.of(q -> q.term(t -> t.field("kubernetes.node.name").value(scope.node())));
+        if (byHost == null) {
+            return byNode;
+        }
+        return Query.of(q -> q.bool(b -> b.should(byNode)
+                .should(x -> x.bool(y -> y.mustNot(n -> n.exists(e -> e.field("kubernetes.node.name"))).filter(byHost)))
+                .minimumShouldMatch("1")));
     }
 
     /** node + dataset + time range + optional namespace / pod filters */
-    public static Query tableQuery(String node, Instant start, Instant end, String dataset,
+    public static Query tableQuery(Scope scope, Instant start, Instant end, String dataset,
                                    List<String> namespaces, List<String> pods) {
         Query namespaceFilter = termsFilter("kubernetes.namespace", namespaces);
         Query podFilter = termsFilter("kubernetes.pod.name", pods);
         return Query.of(q -> q.bool(b -> {
-            b.filter(nodeFilter(node))
+            b.filter(nodeFilter(scope))
                     .filter(datasetFilter(dataset))
                     .filter(timerangeFilter(start, end));
             if (namespaceFilter != null) b.filter(namespaceFilter);
@@ -51,13 +62,15 @@ public class TableHelper {
      * @param fields output name -> ES field whose latest value we want
      */
     public static List<Map<String, Object>> latestRows(ElasticsearchClient client, String index,
-                                                       String node, String st, String et, String dataset,
+                                                       Scope scope, String st, String et, String dataset,
                                                        List<String> namespaces, List<String> pods,
                                                        LinkedHashMap<String, String> keys,
                                                        Map<String, String> fields) throws IOException {
         Instant end = CommonUtils.parseInstant(et);
         Instant start = CommonUtils.parseInstant(st);
-        Instant latest = end.minus(LATEST_WINDOW);
+        // current state = the last minutes before et, but never a window that lies after now
+        Instant now = Instant.now();
+        Instant latest = (end.isAfter(now) ? now : end).minus(LATEST_WINDOW);
         Instant from = start.isAfter(latest) ? start : latest;
 
         Map<String, Aggregation> leaf = new HashMap<>();
@@ -73,7 +86,7 @@ public class TableHelper {
 
         SearchResponse<Void> response = client.search(s -> s.index(index)
                 .size(0)
-                .query(tableQuery(node, from, end, dataset, namespaces, pods))
+                .query(tableQuery(scope, from, end, dataset, namespaces, pods))
                 .aggregations(root), Void.class);
 
         List<Map<String, Object>> rows = new ArrayList<>();

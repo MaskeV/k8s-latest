@@ -1,5 +1,6 @@
 package com.apmosys.kubernetes.service.table;
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,10 +20,10 @@ public class PvcTableService {
     @Value("${elasticsearch.metricsindex}")
     private String index;
 
-    public List<Map<String, Object>> getPvcs(String node, String st, String et,
+    public List<Map<String, Object>> getPvcs(Scope scope, String st, String et,
                                              List<String> namespaces) throws IOException {
 
-        List<Map<String, Object>> claims = latestRows(client, index, node, st, et,
+        List<Map<String, Object>> claims = latestRows(client, index, scope, st, et,
                 "kubernetes.state_persistentvolumeclaim", namespaces, null,
                 keys("namespace", "kubernetes.namespace",
                         "name", "kubernetes.persistentvolumeclaim.name"),
@@ -34,7 +35,7 @@ public class PvcTableService {
                         "createdAt", "kubernetes.persistentvolumeclaim.created"));
 
         // capacity is on the PersistentVolume (cluster scoped, so no namespace filter)
-        Map<String, Map<String, Object>> volumes = indexBy(latestRows(client, index, node, st, et,
+        Map<String, Map<String, Object>> volumes = indexBy(latestRows(client, index, scope, st, et,
                 "kubernetes.state_persistentvolume", null, null,
                 keys("volumeName", "kubernetes.persistentvolume.name"),
                 Map.of("capacityBytes", "kubernetes.persistentvolume.capacity.bytes")), "volumeName");

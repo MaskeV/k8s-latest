@@ -1,6 +1,7 @@
 package com.apmosys.kubernetes.service;
 
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregate;
 import co.elastic.clients.elasticsearch._types.aggregations.StringTermsBucket;
@@ -45,11 +46,11 @@ public class K8sCountService {
     /* ================================================================ cluster overview */
 
     /** Cluster overview tiles (kubernetes-clusters: clusterSummaryMap). */
-    public Map<String, Object> getClusterCounts(String node, String st, String et) throws IOException {
-        List<Map<String, Object>> nodes = nodeTableService.nodeStates(node, st, et);
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, null, null);
-        List<Map<String, Object>> deployments = ofKind(workloadStateService.getWorkloads(node, st, et, null), "Deployment");
-        long namespaces = latestRows(client, index, node, st, et, "kubernetes.state_namespace", null, null,
+    public Map<String, Object> getClusterCounts(Scope scope, String st, String et) throws IOException {
+        List<Map<String, Object>> nodes = nodeTableService.nodeStates(scope, st, et);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, null, null);
+        List<Map<String, Object>> deployments = ofKind(workloadStateService.getWorkloads(scope, st, et, null), "Deployment");
+        long namespaces = latestRows(client, index, scope, st, et, "kubernetes.state_namespace", null, null,
                 keys("name", "kubernetes.namespace"), Map.of()).size();
 
         long notReadyNodes = nodes.stream().filter(n -> !isTrue(n.get("ready"))).count();
@@ -62,7 +63,7 @@ public class K8sCountService {
         out.put("deployments", deployments.size());
         out.put("deploymentsHealthy", deployments.size() - unhealthyDeployments);
         out.put("deploymentsUnhealthy", unhealthyDeployments);
-        out.put("services", serviceTableService.getServices(node, st, et, null).size());
+        out.put("services", serviceTableService.getServices(scope, st, et, null).size());
         out.put("health", notReadyNodes == 0 && unhealthyDeployments == 0 ? "Healthy" : "Issues");
         return out;
     }
@@ -70,10 +71,10 @@ public class K8sCountService {
     /* ================================================================ nodes */
 
     /** Nodes page cards, node health donut and node conditions. */
-    public Map<String, Object> getNodesCounts(String node, String st, String et) throws IOException {
-        List<Map<String, Object>> states = nodeTableService.nodeStates(node, st, et);
-        List<Map<String, Object>> rows = nodeTableService.getNodes(node, st, et);
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, null, null);
+    public Map<String, Object> getNodesCounts(Scope scope, String st, String et) throws IOException {
+        List<Map<String, Object>> states = nodeTableService.nodeStates(scope, st, et);
+        List<Map<String, Object>> rows = nodeTableService.getNodes(scope, st, et);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, null, null);
 
         int total = states.size();
         long ready = states.stream().filter(n -> isTrue(n.get("ready"))).count();
@@ -122,12 +123,12 @@ public class K8sCountService {
     }
 
     /** Node details KPI cards. "node" is the node name. */
-    public Map<String, Object> getNodeCounts(String node, String st, String et) throws IOException {
-        Map<String, Object> row = nodeTableService.getNodes(node, st, et).stream()
-                .filter(n -> node.equals(n.get("name"))).findFirst().orElse(Map.of());
-        Map<String, Object> state = nodeTableService.nodeStates(node, st, et).stream()
-                .filter(n -> node.equals(n.get("name"))).findFirst().orElse(Map.of());
-        Map<String, Object> disk = latestRows(client, index, node, st, et, "kubernetes.node", null, null,
+    public Map<String, Object> getNodeCounts(Scope scope, String st, String et) throws IOException {
+        Map<String, Object> row = nodeTableService.getNodes(scope, st, et).stream()
+                .filter(n -> scope.node().equals(n.get("name"))).findFirst().orElse(Map.of());
+        Map<String, Object> state = nodeTableService.nodeStates(scope, st, et).stream()
+                .filter(n -> scope.node().equals(n.get("name"))).findFirst().orElse(Map.of());
+        Map<String, Object> disk = latestRows(client, index, scope, st, et, "kubernetes.node", null, null,
                 keys("name", "kubernetes.node.name"),
                 Map.of("usedBytes", "kubernetes.node.fs.used.bytes",
                         "capacityBytes", "kubernetes.node.fs.capacity.bytes")).stream()
@@ -163,11 +164,11 @@ public class K8sCountService {
     /* ================================================================ namespaces */
 
     /** Namespaces page stat tiles. */
-    public Map<String, Object> getNamespacesCounts(String node, String st, String et,
+    public Map<String, Object> getNamespacesCounts(Scope scope, String st, String et,
                                                    List<String> namespaces) throws IOException {
-        List<Map<String, Object>> rows = namespaceTableService.getNamespaces(node, st, et, namespaces);
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, namespaces, null);
-        List<Map<String, Object>> nodes = nodeTableService.nodeStates(node, st, et);
+        List<Map<String, Object>> rows = namespaceTableService.getNamespaces(scope, st, et, namespaces);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
+        List<Map<String, Object>> nodes = nodeTableService.nodeStates(scope, st, et);
 
         int total = rows.size();
         long withIssues = rows.stream().filter(r -> !"Healthy".equals(r.get("status"))).count();
@@ -198,12 +199,12 @@ public class K8sCountService {
     }
 
     /** Namespace details stat cards. Pass one namespace in "namespaces". */
-    public Map<String, Object> getNamespaceCounts(String node, String st, String et,
+    public Map<String, Object> getNamespaceCounts(Scope scope, String st, String et,
                                                   List<String> namespaces) throws IOException {
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, namespaces, null);
-        List<Map<String, Object>> workloads = workloadStateService.getWorkloads(node, st, et, namespaces);
-        List<Map<String, Object>> services = serviceTableService.getServices(node, st, et, namespaces);
-        List<Map<String, Object>> pvcs = pvcTableService.getPvcs(node, st, et, namespaces);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
+        List<Map<String, Object>> workloads = workloadStateService.getWorkloads(scope, st, et, namespaces);
+        List<Map<String, Object>> services = serviceTableService.getServices(scope, st, et, namespaces);
+        List<Map<String, Object>> pvcs = pvcTableService.getPvcs(scope, st, et, namespaces);
 
         List<Map<String, Object>> jobsAndCronJobs = new ArrayList<>(ofKind(workloads, "Job"));
         jobsAndCronJobs.addAll(ofKind(workloads, "CronJob"));
@@ -235,10 +236,10 @@ public class K8sCountService {
     /* ================================================================ workloads */
 
     /** Workloads page: stat cards, type tabs, status bars, workloads per namespace. */
-    public Map<String, Object> getWorkloadsCounts(String node, String st, String et,
+    public Map<String, Object> getWorkloadsCounts(Scope scope, String st, String et,
                                                   List<String> namespaces) throws IOException {
-        List<Map<String, Object>> workloads = workloadStateService.getWorkloads(node, st, et, namespaces);
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, namespaces, null);
+        List<Map<String, Object>> workloads = workloadStateService.getWorkloads(scope, st, et, namespaces);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
 
         int total = workloads.size();
         Map<String, Long> byStatus = countBy(workloads, "status",
@@ -266,14 +267,14 @@ public class K8sCountService {
     }
 
     /** Workload details KPI cards. namespaces = [namespace], kind = Deployment | DaemonSet | ..., name = workload name. */
-    public Map<String, Object> getWorkloadCounts(String node, String st, String et,
+    public Map<String, Object> getWorkloadCounts(Scope scope, String st, String et,
                                                  List<String> namespaces, String kind, String name) throws IOException {
-        Map<String, Object> workload = workloadStateService.getWorkloads(node, st, et, namespaces).stream()
+        Map<String, Object> workload = workloadStateService.getWorkloads(scope, st, et, namespaces).stream()
                 .filter(w -> kind.equalsIgnoreCase(String.valueOf(w.get("kind"))) && name.equals(w.get("name")))
                 .findFirst().orElse(null);
-        Map<String, String> owners = workloadStateService.podOwners(node, st, et, namespaces);
+        Map<String, String> owners = workloadStateService.podOwners(scope, st, et, namespaces);
         String owner = (workload == null ? kind : workload.get("kind")) + "/" + name;
-        List<Map<String, Object>> pods = podTableService.getPods(node, st, et, namespaces, null).stream()
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null).stream()
                 .filter(p -> owner.equals(owners.get(id(p, "namespace", "name"))))
                 .toList();
 
@@ -301,11 +302,11 @@ public class K8sCountService {
     /* ================================================================ pod */
 
     /** Pod details summary. namespaces = [namespace], pods = [pod name]. */
-    public Map<String, Object> getPodCounts(String node, String st, String et,
+    public Map<String, Object> getPodCounts(Scope scope, String st, String et,
                                             List<String> namespaces, List<String> pods) throws IOException {
-        Map<String, Object> pod = podTableService.getPods(node, st, et, namespaces, pods).stream()
+        Map<String, Object> pod = podTableService.getPods(scope, st, et, namespaces, pods).stream()
                 .findFirst().orElse(Map.of());
-        List<Map<String, Object>> containers = containerTableService.getContainers(node, st, et, namespaces, pods)
+        List<Map<String, Object>> containers = containerTableService.getContainers(scope, st, et, namespaces, pods)
                 .stream().filter(c -> !"init".equals(c.get("type"))).toList();
         long ready = containers.stream().filter(c -> isTrue(c.get("isReady"))).count();
         Double restarts = sum(containers, "restarts");
@@ -316,16 +317,16 @@ public class K8sCountService {
         out.put("status", pod.get("status"));
         out.put("statusDetail", containers.isEmpty() ? null : ready == containers.size() ? "Ready" : "Not ready");
         out.put("restartsTotal", restarts == null ? 0 : restarts.longValue());
-        out.put("restartsInWindow", restartsInWindow(node, st, et, namespaces, pods));
+        out.put("restartsInWindow", restartsInWindow(scope, st, et, namespaces, pods));
         return out;
     }
 
     /** Restarts that happened between st and et: (max - min) of each container's restart counter. */
-    private long restartsInWindow(String node, String st, String et,
+    private long restartsInWindow(Scope scope, String st, String et,
                                   List<String> namespaces, List<String> pods) throws IOException {
         SearchResponse<Void> response = client.search(s -> s.index(index)
                 .size(0)
-                .query(tableQuery(node, CommonUtils.parseInstant(st), CommonUtils.parseInstant(et),
+                .query(tableQuery(scope, CommonUtils.parseInstant(st), CommonUtils.parseInstant(et),
                         "kubernetes.state_container", namespaces, pods))
                 .aggregations("containers", terms("kubernetes.container.id", 1000, Map.of(
                         "max", max("kubernetes.container.status.restarts"),

@@ -3,6 +3,7 @@ package com.apmosys.kubernetes.service;
 
 
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import com.apmosys.kubernetes.service.table.ServiceTableService;
 import com.apmosys.kubernetes.util.CommonUtils;
@@ -34,10 +35,10 @@ public class ServiceDetailService {
     @Value("${elasticsearch.metricsindex}")
     private String index;
 
-    public Map<String, Object> getServiceDetails(String node, String st, String et, String namespace,
+    public Map<String, Object> getServiceDetails(Scope scope, String st, String et, String namespace,
                                                  String service) throws IOException {
         List<String> namespaces = List.of(namespace);
-        Map<String, Object> row = serviceTableService.getServices(node, st, et, namespaces).stream()
+        Map<String, Object> row = serviceTableService.getServices(scope, st, et, namespaces).stream()
                 .filter(r -> service.equals(r.get("name"))).findFirst().orElse(null);
 
         Instant end = CommonUtils.parseInstant(et);
@@ -47,7 +48,7 @@ public class ServiceDetailService {
 
         // selector of the service (kubernetes.selectors.<label> = value)
         Map<String, Map<String, Object>> serviceDocs = EsLatest.latestDocsByKey(client, index,
-                tableQuery(node, from, end, "kubernetes.state_service", namespaces, null),
+                tableQuery(scope, from, end, "kubernetes.state_service", namespaces, null),
                 "kubernetes.service.name", MAX_DOCS);
         Map<String, String> selectors = new LinkedHashMap<>();
         if (path(serviceDocs.get(service), "kubernetes.selectors") instanceof Map<?, ?> found) {
@@ -59,7 +60,7 @@ public class ServiceDetailService {
         if (!selectors.isEmpty()) {
             pods = new ArrayList<>();
             Map<String, Map<String, Object>> podDocs = EsLatest.latestDocsByKey(client, index,
-                    tableQuery(node, from, end, "kubernetes.state_pod", namespaces, null),
+                    tableQuery(scope, from, end, "kubernetes.state_pod", namespaces, null),
                     "kubernetes.pod.name", MAX_DOCS);
             for (Map<String, Object> doc : podDocs.values()) {
                 if (path(doc, "kubernetes.labels") instanceof Map<?, ?> labels && matches(selectors, labels)) {

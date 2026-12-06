@@ -2,6 +2,7 @@ package com.apmosys.kubernetes.service.table;
 
 
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,10 +26,10 @@ public class NodeTableService {
 
     private static final String ROLE_LABEL = "kubernetes.labels.node-role_kubernetes_io/";
 
-    public List<Map<String, Object>> getNodes(String node, String st, String et) throws IOException {
-        List<Map<String, Object>> states = nodeStates(node, st, et);
+    public List<Map<String, Object>> getNodes(Scope scope, String st, String et) throws IOException {
+        List<Map<String, Object>> states = nodeStates(scope, st, et);
 
-        Map<String, Map<String, Object>> usage = indexBy(latestRows(client, index, node, st, et,
+        Map<String, Map<String, Object>> usage = indexBy(latestRows(client, index, scope, st, et,
                 "kubernetes.node", null, null,
                 keys("name", "kubernetes.node.name"),
                 Map.of("cpuNanocores", "kubernetes.node.cpu.usage.nanocores",
@@ -42,10 +43,10 @@ public class NodeTableService {
             Double memoryAllocatable = number(s.get("memoryAllocatable"));
             Double nanocores = number(u.get("cpuNanocores"));
 
-            long podsUsed = podTableService.getPods(name, st, et, null, null).stream()
+            long podsUsed = podTableService.getPods(Scope.ofNode(name), st, et, null, null).stream()
                     .filter(p -> !"Succeeded".equals(p.get("status")) && !"Failed".equals(p.get("status")))
                     .count();
-            List<Map<String, Object>> running = containerTableService.getContainers(name, st, et, null, null)
+            List<Map<String, Object>> running = containerTableService.getContainers(Scope.ofNode(name), st, et, null, null)
                     .stream().filter(c -> "Running".equals(c.get("state"))).toList();
 
             String condition = condition(s);
@@ -69,9 +70,9 @@ public class NodeTableService {
     }
 
     /** Condition table on the node details page. */
-    public List<Map<String, Object>> getConditions(String node, String st, String et) throws IOException {
+    public List<Map<String, Object>> getConditions(Scope scope, String st, String et) throws IOException {
         List<Map<String, Object>> result = new ArrayList<>();
-        for (Map<String, Object> s : nodeStates(node, st, et)) {
+        for (Map<String, Object> s : nodeStates(scope, st, et)) {
             result.add(conditionRow("Ready", s.get("ready")));
             result.add(conditionRow("MemoryPressure", s.get("memoryPressure")));
             result.add(conditionRow("DiskPressure", s.get("diskPressure")));
@@ -82,8 +83,8 @@ public class NodeTableService {
     }
 
     /** Raw kube-state-metrics data of the node. Also used by the namespace table. */
-    public List<Map<String, Object>> nodeStates(String node, String st, String et) throws IOException {
-        return latestRows(client, index, node, st, et,
+    public List<Map<String, Object>> nodeStates(Scope scope, String st, String et) throws IOException {
+        return latestRows(client, index, scope, st, et,
                 "kubernetes.state_node", null, null,
                 keys("name", "kubernetes.node.name"),
                 Map.ofEntries(

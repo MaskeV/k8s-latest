@@ -1,5 +1,6 @@
 package com.apmosys.kubernetes.service;
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import co.elastic.clients.elasticsearch._types.ElasticsearchException;
 import lombok.RequiredArgsConstructor;
@@ -32,15 +33,15 @@ public class WorkloadStateService {
     public static final List<String> KINDS =
             List.of("Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob", "ReplicaSet");
 
-    public List<Map<String, Object>> getWorkloads(String node, String st, String et,
+    public List<Map<String, Object>> getWorkloads(Scope scope, String st, String et,
                                                   List<String> namespaces) throws IOException {
         List<Map<String, Object>> rows = new ArrayList<>();
-        rows.addAll(deployments(node, st, et, namespaces));
-        rows.addAll(daemonSets(node, st, et, namespaces));
-        rows.addAll(statefulSets(node, st, et, namespaces));
-        rows.addAll(replicaSets(node, st, et, namespaces));
-        rows.addAll(jobs(node, st, et, namespaces));
-        rows.addAll(cronJobs(node, st, et, namespaces));
+        rows.addAll(deployments(scope, st, et, namespaces));
+        rows.addAll(daemonSets(scope, st, et, namespaces));
+        rows.addAll(statefulSets(scope, st, et, namespaces));
+        rows.addAll(replicaSets(scope, st, et, namespaces));
+        rows.addAll(jobs(scope, st, et, namespaces));
+        rows.addAll(cronJobs(scope, st, et, namespaces));
         return rows;
     }
 
@@ -48,9 +49,9 @@ public class WorkloadStateService {
      * Owner of every pod, as "Kind/name", keyed by id(namespace, pod).
      * A pod owned by a ReplicaSet that belongs to a Deployment is reported as the Deployment.
      */
-    public Map<String, String> podOwners(String node, String st, String et,
+    public Map<String, String> podOwners(Scope scope, String st, String et,
                                          List<String> namespaces) throws IOException {
-        List<Map<String, Object>> pods = latestRows(client, index, node, st, et,
+        List<Map<String, Object>> pods = latestRows(client, index, scope, st, et,
                 "kubernetes.state_pod", namespaces, null,
                 keys("namespace", "kubernetes.namespace", "name", "kubernetes.pod.name"),
                 Map.of("replicaSet", "kubernetes.replicaset.name",
@@ -60,7 +61,7 @@ public class WorkloadStateService {
                         "job", "kubernetes.job.name"));
 
         Map<String, String> rsToDeployment = new HashMap<>();
-        for (Map<String, Object> rs : replicaSetRows(node, st, et, namespaces)) {
+        for (Map<String, Object> rs : replicaSetRows(scope, st, et, namespaces)) {
             if (rs.get("deployment") != null) {
                 rsToDeployment.put(id(rs, "namespace", "name"), (String) rs.get("deployment"));
             }
@@ -84,8 +85,8 @@ public class WorkloadStateService {
 
     /* ---------------------------------------------------------------- per kind */
 
-    private List<Map<String, Object>> deployments(String node, String st, String et, List<String> ns) throws IOException {
-        List<Map<String, Object>> rows = safeRows(node, st, et, "kubernetes.state_deployment", ns,
+    private List<Map<String, Object>> deployments(Scope scope, String st, String et, List<String> ns) throws IOException {
+        List<Map<String, Object>> rows = safeRows(scope, st, et, "kubernetes.state_deployment", ns,
                 "kubernetes.deployment.name",
                 Map.of("desired", "kubernetes.deployment.replicas.desired",
                         "available", "kubernetes.deployment.replicas.available",
@@ -109,8 +110,8 @@ public class WorkloadStateService {
         return rows;
     }
 
-    private List<Map<String, Object>> daemonSets(String node, String st, String et, List<String> ns) throws IOException {
-        List<Map<String, Object>> rows = safeRows(node, st, et, "kubernetes.state_daemonset", ns,
+    private List<Map<String, Object>> daemonSets(Scope scope, String st, String et, List<String> ns) throws IOException {
+        List<Map<String, Object>> rows = safeRows(scope, st, et, "kubernetes.state_daemonset", ns,
                 "kubernetes.daemonset.name",
                 Map.of("desired", "kubernetes.daemonset.replicas.desired",
                         "ready", "kubernetes.daemonset.replicas.ready",
@@ -125,8 +126,8 @@ public class WorkloadStateService {
         return rows;
     }
 
-    private List<Map<String, Object>> statefulSets(String node, String st, String et, List<String> ns) throws IOException {
-        List<Map<String, Object>> rows = safeRows(node, st, et, "kubernetes.state_statefulset", ns,
+    private List<Map<String, Object>> statefulSets(Scope scope, String st, String et, List<String> ns) throws IOException {
+        List<Map<String, Object>> rows = safeRows(scope, st, et, "kubernetes.state_statefulset", ns,
                 "kubernetes.statefulset.name",
                 Map.of("desired", "kubernetes.statefulset.replicas.desired",
                         "ready", "kubernetes.statefulset.replicas.ready",
@@ -144,9 +145,9 @@ public class WorkloadStateService {
     }
 
     /** Only ReplicaSets that should be running pods (desired > 0). Old revisions scaled to 0 are left out. */
-    private List<Map<String, Object>> replicaSets(String node, String st, String et, List<String> ns) throws IOException {
+    private List<Map<String, Object>> replicaSets(Scope scope, String st, String et, List<String> ns) throws IOException {
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> r : replicaSetRows(node, st, et, ns)) {
+        for (Map<String, Object> r : replicaSetRows(scope, st, et, ns)) {
             long desired = num(r.get("desired"));
             if (desired == 0) continue;
             long ready = num(r.get("ready"));
@@ -157,16 +158,16 @@ public class WorkloadStateService {
         return rows;
     }
 
-    private List<Map<String, Object>> replicaSetRows(String node, String st, String et, List<String> ns) throws IOException {
-        return safeRows(node, st, et, "kubernetes.state_replicaset", ns,
+    private List<Map<String, Object>> replicaSetRows(Scope scope, String st, String et, List<String> ns) throws IOException {
+        return safeRows(scope, st, et, "kubernetes.state_replicaset", ns,
                 "kubernetes.replicaset.name",
                 Map.of("desired", "kubernetes.replicaset.replicas.desired",
                         "ready", "kubernetes.replicaset.replicas.ready",
                         "deployment", "kubernetes.deployment.name"));
     }
 
-    private List<Map<String, Object>> jobs(String node, String st, String et, List<String> ns) throws IOException {
-        List<Map<String, Object>> rows = safeRows(node, st, et, "kubernetes.state_job", ns,
+    private List<Map<String, Object>> jobs(Scope scope, String st, String et, List<String> ns) throws IOException {
+        List<Map<String, Object>> rows = safeRows(scope, st, et, "kubernetes.state_job", ns,
                 "kubernetes.job.name",
                 Map.of("active", "kubernetes.job.pods.active",
                         "succeeded", "kubernetes.job.pods.succeeded",
@@ -183,8 +184,8 @@ public class WorkloadStateService {
         return rows;
     }
 
-    private List<Map<String, Object>> cronJobs(String node, String st, String et, List<String> ns) throws IOException {
-        List<Map<String, Object>> rows = safeRows(node, st, et, "kubernetes.state_cronjob", ns,
+    private List<Map<String, Object>> cronJobs(Scope scope, String st, String et, List<String> ns) throws IOException {
+        List<Map<String, Object>> rows = safeRows(scope, st, et, "kubernetes.state_cronjob", ns,
                 "kubernetes.cronjob.name",
                 Map.of("active", "kubernetes.cronjob.active.count",
                         "suspended", "kubernetes.cronjob.is_suspended"));
@@ -201,11 +202,11 @@ public class WorkloadStateService {
      * latestRows keyed by namespace + name. Returns an empty list instead of failing when the dataset
      * is not collected and Elasticsearch rejects one of its (unmapped) fields.
      */
-    private List<Map<String, Object>> safeRows(String node, String st, String et, String dataset,
+    private List<Map<String, Object>> safeRows(Scope scope, String st, String et, String dataset,
                                                List<String> namespaces, String nameField,
                                                Map<String, String> fields) throws IOException {
         try {
-            return latestRows(client, index, node, st, et, dataset, namespaces, null,
+            return latestRows(client, index, scope, st, et, dataset, namespaces, null,
                     keys("namespace", "kubernetes.namespace", "name", nameField), fields);
         } catch (ElasticsearchException e) {
             return new ArrayList<>();

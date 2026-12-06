@@ -1,6 +1,7 @@
 package com.apmosys.kubernetes.service.table;
 
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,27 +25,27 @@ public class NamespaceTableService {
     @Value("${elasticsearch.metricsindex}")
     private String index;
 
-    public List<Map<String, Object>> getNamespaces(String node, String st, String et,
+    public List<Map<String, Object>> getNamespaces(Scope scope, String st, String et,
                                                    List<String> namespaces) throws IOException {
 
-        List<Map<String, Object>> list = latestRows(client, index, node, st, et,
+        List<Map<String, Object>> list = latestRows(client, index, scope, st, et,
                 "kubernetes.state_namespace", namespaces, null,
                 keys("name", "kubernetes.namespace"),
                 Map.of("active", "kubernetes.state_namespace.status.active"));
 
         Map<String, List<Map<String, Object>>> pods = byNamespace(
-                podTableService.getPods(node, st, et, namespaces, null));
+                podTableService.getPods(scope, st, et, namespaces, null));
         Map<String, List<Map<String, Object>>> services = byNamespace(
-                serviceTableService.getServices(node, st, et, namespaces));
+                serviceTableService.getServices(scope, st, et, namespaces));
         Map<String, List<Map<String, Object>>> pvcs = byNamespace(
-                pvcTableService.getPvcs(node, st, et, namespaces));
-        Map<String, List<Map<String, Object>>> deployments = byNamespace(latestRows(client, index, node, st, et,
+                pvcTableService.getPvcs(scope, st, et, namespaces));
+        Map<String, List<Map<String, Object>>> deployments = byNamespace(latestRows(client, index, scope, st, et,
                 "kubernetes.state_deployment", namespaces, null,
                 keys("namespace", "kubernetes.namespace", "name", "kubernetes.deployment.name"),
                 Map.of()));
 
         // CPU / memory % = namespace usage / node allocatable
-        List<Map<String, Object>> nodes = nodeTableService.nodeStates(node, st, et);
+        List<Map<String, Object>> nodes = nodeTableService.nodeStates(scope, st, et);
         Double cpuAllocatable = sum(nodes, "cpuAllocatable");
         Double memoryAllocatable = sum(nodes, "memoryAllocatable");
 
@@ -61,7 +62,7 @@ public class NamespaceTableService {
 
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("name", name);
-            row.put("cluster", node);
+            row.put("cluster", scope);
             row.put("status", unhealthy == 0 && isTrue(ns.get("active")) ? "Healthy" : "Warning");
             row.put("podsUsed", running);
             row.put("podsTotal", own.size());

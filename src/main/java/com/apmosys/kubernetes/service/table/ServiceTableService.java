@@ -1,5 +1,6 @@
 package com.apmosys.kubernetes.service.table;
 
+import com.apmosys.kubernetes.util.Scope;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,10 +20,10 @@ public class ServiceTableService {
     @Value("${elasticsearch.metricsindex}")
     private String index;
 
-    public List<Map<String, Object>> getServices(String node, String st, String et,
+    public List<Map<String, Object>> getServices(Scope scope, String st, String et,
                                                  List<String> namespaces) throws IOException {
 
-        List<Map<String, Object>> rows = latestRows(client, index, node, st, et,
+        List<Map<String, Object>> rows = latestRows(client, index, scope, st, et,
                 "kubernetes.state_service", namespaces, null,
                 keys("namespace", "kubernetes.namespace",
                         "name", "kubernetes.service.name"),
