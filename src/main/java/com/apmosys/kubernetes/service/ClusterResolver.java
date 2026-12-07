@@ -48,6 +48,16 @@ public class ClusterResolver {
         return new Scope(hosts.isEmpty() ? null : hosts, node);
     }
 
+    /** Cluster scope of the cluster a node belongs to (for data a cluster collects once, such as events). */
+    public Scope clusterOfNode(String node) {
+        for (Map.Entry<String, List<NodeRef>> cluster : load().entrySet()) {
+            if (cluster.getValue().stream().anyMatch(n -> node.equals(n.nodeName()))) {
+                return cluster(cluster.getKey());
+            }
+        }
+        throw new IllegalArgumentException("Unknown node: " + node);
+    }
+
     /** For the cluster dropdown: cluster name -> [{nodeName, hostName}]. Clusters without nodes are left out. */
     public Map<String, List<Map<String, Object>>> structure() {
         Map<String, List<Map<String, Object>>> result = new LinkedHashMap<>();

@@ -20,6 +20,7 @@ public class WorkloadTableService {
 
     private final ElasticsearchClient client;
     private final PodTableService podTableService;
+    private final ContainerTableService containerTableService;
 
     @Value("${elasticsearch.metricsindex}")
     private String index;
@@ -28,6 +29,7 @@ public class WorkloadTableService {
                                                   List<String> namespaces) throws IOException {
         List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
         List<Map<String, Object>> replicaSets = replicaSets(scope, st, et, namespaces);
+        Map<String, List<Map<String, Object>>> containersByPod = containersByPod(scope, st, et, namespaces);
         List<Map<String, Object>> rows = new ArrayList<>();
 
         for (Map<String, Object> d : latestRows(client, index, scope, st, et,
@@ -36,7 +38,7 @@ public class WorkloadTableService {
                 Map.of("desired", "kubernetes.deployment.replicas.desired",
                         "ready", "kubernetes.deployment.replicas.available",
                         "updated", "kubernetes.deployment.replicas.updated"))) {
-            rows.add(workload("Deployment", d, podsOf("Deployment", d, pods, replicaSets)));
+            rows.add(workload("Deployment", d, podsOf("Deployment", d, pods, replicaSets), containersByPod));
         }
 
         for (Map<String, Object> d : latestRows(client, index, scope, st, et,
@@ -44,12 +46,12 @@ public class WorkloadTableService {
                 keys("namespace", "kubernetes.namespace", "name", "kubernetes.daemonset.name"),
                 Map.of("desired", "kubernetes.daemonset.replicas.desired",
                         "ready", "kubernetes.daemonset.replicas.ready"))) {
-            rows.add(workload("DaemonSet", d, podsOf("DaemonSet", d, pods, replicaSets)));
+            rows.add(workload("DaemonSet", d, podsOf("DaemonSet", d, pods, replicaSets), containersByPod));
         }
 
         for (Map<String, Object> r : replicaSets) {          // only ReplicaSets that no Deployment owns
             if (r.get("deployment") == null) {
-                rows.add(workload("ReplicaSet", r, podsOf("ReplicaSet", r, pods, replicaSets)));
+                rows.add(workload("ReplicaSet", r, podsOf("ReplicaSet", r, pods, replicaSets), containersByPod));
             }
         }
 
@@ -112,7 +114,8 @@ public class WorkloadTableService {
                 .toList();
     }
 
-    private Map<String, Object> workload(String type, Map<String, Object> w, List<Map<String, Object>> pods) {
+    private Map<String, Object> workload(String type, Map<String, Object> w, List<Map<String, Object>> pods,
+                                         Map<String, List<Map<String, Object>>> containersByPod) {
         Double desired = number(w.get("desired"));
         Double ready = number(w.get("ready"));
         Double updated = number(w.get("updated"));
@@ -132,8 +135,45 @@ public class WorkloadTableService {
         row.put("memoryBytes", sum(pods, "memoryBytes"));
         row.put("restarts", restarts == null ? null : restarts.longValue());
         row.put("age", null);       // creation time of the workload is not collected
-        row.put("version", null);   // image tag: use the containers table of a pod
+        row.put("version", version(String.valueOf(w.get("name")), pods, containersByPod));
         return row;
+    }
+
+    /** Containers of the running pods, keyed by id(namespace, pod); init containers left out. */
+    private Map<String, List<Map<String, Object>>> containersByPod(Scope scope, String st, String et,
+                                                                   List<String> namespaces) throws IOException {
+        Map<String, List<Map<String, Object>>> map = new HashMap<>();
+        for (Map<String, Object> c : containerTableService.getContainers(scope, st, et, namespaces, null)) {
+            if (!"init".equals(c.get("type"))) {
+                map.computeIfAbsent(id(c, "namespace", "pod"), k -> new ArrayList<>()).add(c);
+            }
+        }
+        return map;
+    }
+
+    /** Version of a workload = image tag of its main container (the one named like the workload, else the first). */
+    private String version(String workloadName, List<Map<String, Object>> pods,
+                           Map<String, List<Map<String, Object>>> containersByPod) {
+        String first = null;
+        for (Map<String, Object> pod : pods) {
+            for (Map<String, Object> c : containersByPod.getOrDefault(id(pod, "namespace", "name"), List.of())) {
+                String tag = imageTag(c.get("image"));
+                if (tag == null) continue;
+                if (workloadName.equals(c.get("name"))) return tag;
+                if (first == null) first = tag;
+            }
+        }
+        return first;
+    }
+
+    /** repo/app:1.2.3 -> 1.2.3, repo/app -> latest, repo/app@sha256:abc... -> sha256:<12 chars> */
+    private String imageTag(Object image) {
+        if (image == null) return null;
+        String s = image.toString();
+        int at = s.indexOf('@');
+        if (at >= 0) return s.substring(at + 1, Math.min(s.length(), at + 1 + "sha256:".length() + 12));
+        int colon = s.indexOf(':', s.lastIndexOf('/') + 1);
+        return colon < 0 ? "latest" : s.substring(colon + 1);
     }
 
     private String status(Double desired, Double ready) {

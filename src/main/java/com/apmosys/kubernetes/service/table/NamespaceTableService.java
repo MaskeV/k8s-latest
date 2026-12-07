@@ -44,6 +44,27 @@ public class NamespaceTableService {
                 keys("namespace", "kubernetes.namespace", "name", "kubernetes.deployment.name"),
                 Map.of()));
 
+        // state_namespace only reports some namespaces, so add every namespace that has pods, services,
+        // deployments or PVCs (their "active" state is then unknown)
+        Set<String> known = new HashSet<>();
+        list.forEach(n -> known.add((String) n.get("name")));
+        Set<String> found = new TreeSet<>();
+        found.addAll(pods.keySet());
+        found.addAll(services.keySet());
+        found.addAll(pvcs.keySet());
+        found.addAll(deployments.keySet());
+        for (String name : found) {
+            if (name != null && known.add(name)) {
+                Map<String, Object> n = new LinkedHashMap<>();
+                n.put("name", name);
+                n.put("active", null);
+                list.add(n);
+            }
+        }
+        list.sort(Comparator.comparing(n -> String.valueOf(n.get("name"))));
+
+        Map<String, Long> oomKills = oomKills(scope, st, et, namespaces);
+
         // CPU / memory % = namespace usage / node allocatable
         List<Map<String, Object>> nodes = nodeTableService.nodeStates(scope, st, et);
         Double cpuAllocatable = sum(nodes, "cpuAllocatable");
@@ -62,8 +83,8 @@ public class NamespaceTableService {
 
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("name", name);
-            row.put("cluster", scope);
-            row.put("status", unhealthy == 0 && isTrue(ns.get("active")) ? "Healthy" : "Warning");
+            row.put("cluster", null);   // the controller fills in the cluster name
+            row.put("status", unhealthy == 0 && !"false".equalsIgnoreCase(String.valueOf(ns.get("active"))) ? "Healthy" : "Warning");
             row.put("podsUsed", running);
             row.put("podsTotal", own.size());
             row.put("deployments", deployments.getOrDefault(name, List.of()).size());
@@ -77,12 +98,25 @@ public class NamespaceTableService {
             row.put("restarts", metric(restarts == null ? 0L : restarts.longValue()));
             row.put("unhealthyPods", metric(unhealthy));
             row.put("cpuThrottling", metric(null));
-            row.put("oomKills", metric(null));
+            row.put("oomKills", metric(oomKills.getOrDefault(name, 0L)));
             row.put("alerts", null);
             row.put("alertLevel", null);
             rows.add(row);
         }
         return rows;
+    }
+
+    /** Containers per namespace whose last termination was OOMKilled. */
+    private Map<String, Long> oomKills(Scope scope, String st, String et, List<String> namespaces) throws IOException {
+        Map<String, Long> counts = new HashMap<>();
+        for (Map<String, Object> c : latestRows(client, index, scope, st, et, "kubernetes.state_container",
+                namespaces, null,
+                keys("namespace", "kubernetes.namespace", "pod", "kubernetes.pod.name",
+                        "name", "kubernetes.container.name"),
+                Map.of("reason", "kubernetes.container.status.last_terminated_reason"))) {
+            if ("OOMKilled".equals(c.get("reason"))) counts.merge((String) c.get("namespace"), 1L, Long::sum);
+        }
+        return counts;
     }
 
     private boolean isUnhealthy(Map<String, Object> pod) {

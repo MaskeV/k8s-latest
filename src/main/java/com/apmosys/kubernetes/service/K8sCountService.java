@@ -50,8 +50,12 @@ public class K8sCountService {
         List<Map<String, Object>> nodes = nodeTableService.nodeStates(scope, st, et);
         List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, null, null);
         List<Map<String, Object>> deployments = ofKind(workloadStateService.getWorkloads(scope, st, et, null), "Deployment");
-        long namespaces = latestRows(client, index, scope, st, et, "kubernetes.state_namespace", null, null,
-                keys("name", "kubernetes.namespace"), Map.of()).size();
+        // state_namespace only reports some namespaces, so also count the namespaces that have pods
+        Set<Object> namespaceNames = new HashSet<>();
+        latestRows(client, index, scope, st, et, "kubernetes.state_namespace", null, null,
+                keys("name", "kubernetes.namespace"), Map.of()).forEach(n -> namespaceNames.add(n.get("name")));
+        pods.forEach(p -> namespaceNames.add(p.get("namespace")));
+        long namespaces = namespaceNames.size();
 
         long notReadyNodes = nodes.stream().filter(n -> !isTrue(n.get("ready"))).count();
         long unhealthyDeployments = deployments.stream().filter(d -> !"Healthy".equals(d.get("status"))).count();
