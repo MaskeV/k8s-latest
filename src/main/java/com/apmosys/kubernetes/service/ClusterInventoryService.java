@@ -67,6 +67,8 @@ public class ClusterInventoryService {
     private static final String DS_STATE_POD = "kubernetes.state_pod";
     private static final String DS_STATE_NAMESPACE = "kubernetes.state_namespace";
     private static final String DS_STATE_SERVICE = "kubernetes.state_service";
+    private static final List<String> NAMESPACE_DATASETS = List.of(DS_STATE_NAMESPACE, DS_STATE_POD,
+            DS_STATE_SERVICE, "kubernetes.state_deployment", "kubernetes.state_persistentvolumeclaim");
 
     /** Workload kinds the frontend shows, and the dataset + name field for each. */
     private static final Map<String, String[]> WORKLOAD_SOURCES = new LinkedHashMap<>();
@@ -134,7 +136,12 @@ public class ClusterInventoryService {
 
         Map<String, Aggregation> aggs = new LinkedHashMap<>();
 
-        aggs.put("namespaces", inDataset(DS_STATE_NAMESPACE, Map.of("count", cardinality("kubernetes.namespace"))));
+        // state_namespace only reports some namespaces, so count every namespace seen in these datasets
+        // (the same sources as NamespaceTableService)
+        aggs.put("namespaces", Aggregation.of(a -> a
+                .filter(f -> f.terms(t -> t.field("data_stream.dataset")
+                        .terms(v -> v.value(NAMESPACE_DATASETS.stream().map(FieldValue::of).toList()))))
+                .aggregations("count", cardinality("kubernetes.namespace"))));
         aggs.put("pods", inDataset(DS_STATE_POD, Map.of("count", cardinality("kubernetes.pod.uid"))));
         aggs.put("services", inDataset(DS_STATE_SERVICE, namespacedCount("kubernetes.service.name")));
         WORKLOAD_SOURCES.forEach((kind, src) -> aggs.put("wl_" + kind, inDataset(src[0], namespacedCount(src[1]))));
