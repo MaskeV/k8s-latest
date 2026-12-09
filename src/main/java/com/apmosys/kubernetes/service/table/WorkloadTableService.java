@@ -1,8 +1,10 @@
 package com.apmosys.kubernetes.service.table;
 
-import com.apmosys.kubernetes.service.WorkloadStateService;
+
 import com.apmosys.kubernetes.util.Scope;
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -11,86 +13,123 @@ import java.util.regex.Pattern;
 
 import static com.apmosys.kubernetes.util.TableHelper.*;
 
-/**
- * Workloads table and the pods of one workload.
- * The list of workloads and their status come from WorkloadStateService, the same source as the count cards,
- * so the table and the cards always agree. Pods are matched to a workload by their owner (podOwners).
- */
+/** Workloads list (Deployment, DaemonSet, standalone ReplicaSet) and the pods of one workload. */
 @Service
 @RequiredArgsConstructor
 public class WorkloadTableService {
 
+    private final ElasticsearchClient client;
     private final PodTableService podTableService;
     private final ContainerTableService containerTableService;
-    private final WorkloadStateService workloadStateService;
 
-    /** One row per workload (Deployment, DaemonSet, StatefulSet, standalone ReplicaSet, Job, CronJob). */
+    @Value("${elasticsearch.metricsindex}")
+    private String index;
+
     public List<Map<String, Object>> getWorkloads(Scope scope, String st, String et,
                                                   List<String> namespaces) throws IOException {
-        List<Map<String, Object>> states = workloadStateService.getWorkloads(scope, st, et, namespaces);
         List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
-        Map<String, String> owners = workloadStateService.podOwners(scope, st, et, namespaces);
+        List<Map<String, Object>> replicaSets = replicaSets(scope, st, et, namespaces);
         Map<String, List<Map<String, Object>>> containersByPod = containersByPod(scope, st, et, namespaces);
-
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Map<String, Object> w : states) {
-            rows.add(row(w, podsOf(String.valueOf(w.get("kind")), String.valueOf(w.get("namespace")),
-                    String.valueOf(w.get("name")), pods, owners), containersByPod));
+
+        for (Map<String, Object> d : latestRows(client, index, scope, st, et,
+                "kubernetes.state_deployment", namespaces, null,
+                keys("namespace", "kubernetes.namespace", "name", "kubernetes.deployment.name"),
+                Map.of("desired", "kubernetes.deployment.replicas.desired",
+                        "ready", "kubernetes.deployment.replicas.available",
+                        "updated", "kubernetes.deployment.replicas.updated"))) {
+            rows.add(workload("Deployment", d, podsOf("Deployment", d, pods, replicaSets), containersByPod));
         }
+
+        for (Map<String, Object> d : latestRows(client, index, scope, st, et,
+                "kubernetes.state_daemonset", namespaces, null,
+                keys("namespace", "kubernetes.namespace", "name", "kubernetes.daemonset.name"),
+                Map.of("desired", "kubernetes.daemonset.replicas.desired",
+                        "ready", "kubernetes.daemonset.replicas.ready"))) {
+            rows.add(workload("DaemonSet", d, podsOf("DaemonSet", d, pods, replicaSets), containersByPod));
+        }
+
+        for (Map<String, Object> r : replicaSets) {          // only ReplicaSets that no Deployment owns
+            if (r.get("deployment") == null) {
+                rows.add(workload("ReplicaSet", r, podsOf("ReplicaSet", r, pods, replicaSets), containersByPod));
+            }
+        }
+
         rows.sort(Comparator.comparing((Map<String, Object> r) -> String.valueOf(r.get("namespace")))
                 .thenComparing(r -> String.valueOf(r.get("name"))));
         return rows;
     }
 
-    /** Pods of one workload. kind: Deployment (default), DaemonSet, StatefulSet, ReplicaSet or Job. */
+    /** Pods of one workload. type: Deployment (default), DaemonSet or ReplicaSet. */
     public List<Map<String, Object>> getWorkloadPods(Scope scope, String st, String et, String namespace,
-                                                     String name, String kind) throws IOException {
+                                                     String name, String type) throws IOException {
         List<String> namespaces = List.of(namespace);
-        return podsOf(normalizeKind(kind), namespace, name,
-                podTableService.getPods(scope, st, et, namespaces, null),
-                workloadStateService.podOwners(scope, st, et, namespaces));
+        String workloadType = normalizeType(type);
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null);
+        List<Map<String, Object>> replicaSets = "DaemonSet".equals(workloadType)
+                ? List.of() : replicaSets(scope, st, et, namespaces);
+        Map<String, Object> workload = new HashMap<>();
+        workload.put("namespace", namespace);
+        workload.put("name", name);
+        return podsOf(workloadType, workload, pods, replicaSets);
     }
 
     /* ---------- helpers ---------- */
 
-    /** Pods whose owner is "Kind/name". A DaemonSet pod without an owner is matched by "<name>-<5 chars>". */
-    private List<Map<String, Object>> podsOf(String kind, String namespace, String name,
-                                             List<Map<String, Object>> pods, Map<String, String> owners) {
-        String wanted = kind + "/" + name;
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (Map<String, Object> pod : pods) {
-            if (namespace.equals(pod.get("namespace")) && wanted.equals(owners.get(id(pod, "namespace", "name")))) {
-                result.add(pod);
-            }
-        }
-        if (result.isEmpty() && "DaemonSet".equals(kind)) {
-            Pattern pattern = Pattern.compile("^" + Pattern.quote(name) + "-[a-z0-9]{5}$");
-            for (Map<String, Object> pod : pods) {
-                if (namespace.equals(pod.get("namespace")) && !owners.containsKey(id(pod, "namespace", "name"))
-                        && pattern.matcher(String.valueOf(pod.get("name"))).matches()) {
-                    result.add(pod);
-                }
-            }
-        }
-        return result;
+    private List<Map<String, Object>> replicaSets(Scope scope, String st, String et,
+                                                  List<String> namespaces) throws IOException {
+        return latestRows(client, index, scope, st, et,
+                "kubernetes.state_replicaset", namespaces, null,
+                keys("namespace", "kubernetes.namespace", "name", "kubernetes.replicaset.name"),
+                Map.of("deployment", "kubernetes.deployment.name",
+                        "desired", "kubernetes.replicaset.replicas.desired",
+                        "ready", "kubernetes.replicaset.replicas.ready"));
     }
 
-    private Map<String, Object> row(Map<String, Object> w, List<Map<String, Object>> pods,
-                                    Map<String, List<Map<String, Object>>> containersByPod) {
-        Object desired = w.get("desired");
-        Object ready = w.get("ready");
+    private List<Map<String, Object>> podsOf(String type, Map<String, Object> workload,
+                                             List<Map<String, Object>> pods,
+                                             List<Map<String, Object>> replicaSets) {
+        Object namespace = workload.get("namespace");
+        String name = String.valueOf(workload.get("name"));
+
+        if ("Deployment".equals(type)) {
+            Set<Object> owned = new HashSet<>();
+            for (Map<String, Object> rs : replicaSets) {
+                if (namespace.equals(rs.get("namespace")) && name.equals(rs.get("deployment"))) owned.add(rs.get("name"));
+            }
+            return pods.stream()
+                    .filter(p -> namespace.equals(p.get("namespace")) && owned.contains(p.get("replicaSet")))
+                    .toList();
+        }
+        if ("ReplicaSet".equals(type)) {
+            return pods.stream()
+                    .filter(p -> namespace.equals(p.get("namespace")) && name.equals(p.get("replicaSet")))
+                    .toList();
+        }
+        // DaemonSet: pods carry no owner field, so match "<daemonset>-<5 chars>" among pods without a ReplicaSet
+        Pattern pattern = Pattern.compile("^" + Pattern.quote(name) + "-[a-z0-9]{5}$");
+        return pods.stream()
+                .filter(p -> namespace.equals(p.get("namespace")) && p.get("replicaSet") == null
+                        && pattern.matcher(String.valueOf(p.get("name"))).matches())
+                .toList();
+    }
+
+    private Map<String, Object> workload(String type, Map<String, Object> w, List<Map<String, Object>> pods,
+                                         Map<String, List<Map<String, Object>>> containersByPod) {
+        Double desired = number(w.get("desired"));
+        Double ready = number(w.get("ready"));
+        Double updated = number(w.get("updated"));
         Double restarts = sum(pods, "restarts");
 
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("namespace", w.get("namespace"));
         row.put("name", w.get("name"));
-        row.put("type", w.get("kind"));
+        row.put("type", type);
         row.put("desired", desired);
         row.put("ready", ready);
-        row.put("readyText", desired == null || ready == null ? null : ready + "/" + desired);
-        row.put("status", w.get("status"));           // Healthy | Degraded | Updating | Completed
-        row.put("statusReason", w.get("statusReason"));
-        row.put("updating", "Updating".equals(w.get("status")));
+        row.put("readyText", desired == null || ready == null ? null : ready.longValue() + "/" + desired.longValue());
+        row.put("status", status(desired, ready));
+        row.put("updating", desired == null || updated == null ? null : updated < desired);
         row.put("pods", pods.size());
         row.put("cpuMillicores", round(sum(pods, "cpuMillicores")));
         row.put("memoryBytes", sum(pods, "memoryBytes"));
@@ -100,7 +139,7 @@ public class WorkloadTableService {
         return row;
     }
 
-    /** Containers of the pods, keyed by id(namespace, pod); init containers left out. */
+    /** Containers of the running pods, keyed by id(namespace, pod); init containers left out. */
     private Map<String, List<Map<String, Object>>> containersByPod(Scope scope, String st, String et,
                                                                    List<String> namespaces) throws IOException {
         Map<String, List<Map<String, Object>>> map = new HashMap<>();
@@ -137,12 +176,18 @@ public class WorkloadTableService {
         return colon < 0 ? "latest" : s.substring(colon + 1);
     }
 
-    /** Case-insensitive match against the known kinds; Deployment when empty or unknown. */
-    private String normalizeKind(String kind) {
-        if (kind == null) return "Deployment";
-        for (String known : WorkloadStateService.KINDS) {
-            if (known.equalsIgnoreCase(kind.trim())) return known;
-        }
-        return "Deployment";
+    private String status(Double desired, Double ready) {
+        if (desired == null || ready == null) return null;
+        if (desired == 0) return "Scaled to 0";
+        return ready.equals(desired) ? "Running" : "Degraded";
+    }
+
+    private String normalizeType(String type) {
+        if (type == null) return "Deployment";
+        return switch (type.toLowerCase()) {
+            case "daemonset" -> "DaemonSet";
+            case "replicaset" -> "ReplicaSet";
+            default -> "Deployment";
+        };
     }
 }

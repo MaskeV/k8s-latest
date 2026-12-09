@@ -37,8 +37,6 @@ public class K8sCountService {
     private final PvcTableService pvcTableService;
     private final NamespaceTableService namespaceTableService;
     private final WorkloadStateService workloadStateService;
-    private final WorkloadTableService workloadTableService;
-    private final ClusterResolver resolver;
 
     @Value("${elasticsearch.metricsindex}")
     private String index;
@@ -52,7 +50,12 @@ public class K8sCountService {
         List<Map<String, Object>> nodes = nodeTableService.nodeStates(scope, st, et);
         List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, null, null);
         List<Map<String, Object>> deployments = ofKind(workloadStateService.getWorkloads(scope, st, et, null), "Deployment");
-        long namespaces = namespaceCount(scope, st, et, pods);
+        // state_namespace only reports some namespaces, so also count the namespaces that have pods
+        Set<Object> namespaceNames = new HashSet<>();
+        latestRows(client, index, scope, st, et, "kubernetes.state_namespace", null, null,
+                keys("name", "kubernetes.namespace"), Map.of()).forEach(n -> namespaceNames.add(n.get("name")));
+        pods.forEach(p -> namespaceNames.add(p.get("namespace")));
+        long namespaces = namespaceNames.size();
 
         long notReadyNodes = nodes.stream().filter(n -> !isTrue(n.get("ready"))).count();
         long unhealthyDeployments = deployments.stream().filter(d -> !"Healthy".equals(d.get("status"))).count();
@@ -67,41 +70,6 @@ public class K8sCountService {
         out.put("services", serviceTableService.getServices(scope, st, et, null).size());
         out.put("health", notReadyNodes == 0 && unhealthyDeployments == 0 ? "Healthy" : "Issues");
         return out;
-    }
-
-    /** Cluster list page: one row per cluster (clusters and their nodes come from MySQL). */
-    public List<Map<String, Object>> getClustersCounts(String st, String et) throws IOException {
-        List<Map<String, Object>> result = new ArrayList<>();
-        for (String cluster : resolver.structure().keySet()) {
-            Scope scope = resolver.cluster(cluster);
-            List<Map<String, Object>> nodes = nodeTableService.nodeStates(scope, st, et);
-            List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, null, null);
-            List<Map<String, Object>> workloads = workloadStateService.getWorkloads(scope, st, et, null);
-
-            long notReadyNodes = nodes.stream().filter(n -> !isTrue(n.get("ready"))).count();
-            long degradedWorkloads = workloads.stream().filter(w -> "Degraded".equals(w.get("status"))).count();
-
-            Map<String, Object> row = new LinkedHashMap<>();
-            row.put("cluster", cluster);
-            row.put("version", nodes.stream().map(n -> n.get("version")).filter(Objects::nonNull).findFirst().orElse(null));
-            row.put("nodes", nodes.size());
-            row.put("namespaces", namespaceCount(scope, st, et, pods));
-            row.put("workloads", workloads.size());
-            row.put("services", serviceTableService.getServices(scope, st, et, null).size());
-            row.put("pods", pods.size());
-            row.put("health", nodes.isEmpty() ? null : notReadyNodes == 0 && degradedWorkloads == 0 ? "Healthy" : "Issues");
-            result.add(row);
-        }
-        return result;
-    }
-
-    /** state_namespace only reports some namespaces, so namespaces that have pods are counted too. */
-    private long namespaceCount(Scope scope, String st, String et, List<Map<String, Object>> pods) throws IOException {
-        Set<Object> names = new HashSet<>();
-        latestRows(client, index, scope, st, et, "kubernetes.state_namespace", null, null,
-                keys("name", "kubernetes.namespace"), Map.of()).forEach(n -> names.add(n.get("name")));
-        pods.forEach(p -> names.add(p.get("namespace")));
-        return names.size();
     }
 
     /* ================================================================ nodes */
@@ -308,7 +276,11 @@ public class K8sCountService {
         Map<String, Object> workload = workloadStateService.getWorkloads(scope, st, et, namespaces).stream()
                 .filter(w -> kind.equalsIgnoreCase(String.valueOf(w.get("kind"))) && name.equals(w.get("name")))
                 .findFirst().orElse(null);
-        List<Map<String, Object>> pods = workloadTableService.getWorkloadPods(scope, st, et, namespaces.get(0), name, kind);
+        Map<String, String> owners = workloadStateService.podOwners(scope, st, et, namespaces);
+        String owner = (workload == null ? kind : workload.get("kind")) + "/" + name;
+        List<Map<String, Object>> pods = podTableService.getPods(scope, st, et, namespaces, null).stream()
+                .filter(p -> owner.equals(owners.get(id(p, "namespace", "name"))))
+                .toList();
 
         Double millicores = sum(pods, "cpuMillicores");
         Double memory = sum(pods, "memoryBytes");

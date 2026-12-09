@@ -21,13 +21,6 @@ public class K8sCountController {
     private final ClusterResolver resolver;
     private final K8sCountService countService;
 
-    /** Cluster list page: one row per cluster (nodes, namespaces, workloads, services, pods, version, health). */
-    @GetMapping("/clusters")
-    public ResponseEntity<ServiceResponse> clusters(@RequestParam String st, @RequestParam String et)
-            throws IOException {
-        return ok(countService.getClustersCounts(st, et));
-    }
-
     @GetMapping("/cluster")
     public ResponseEntity<ServiceResponse> cluster(@RequestParam String cluster, @RequestParam String st,
             @RequestParam String et) throws IOException {

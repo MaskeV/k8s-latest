@@ -144,15 +144,12 @@ public class WorkloadStateService {
         return rows;
     }
 
-    /**
-     * Only standalone ReplicaSets that should be running pods. ReplicaSets owned by a Deployment are part of
-     * that Deployment, and old revisions scaled to 0 are left out.
-     */
+    /** Only ReplicaSets that should be running pods (desired > 0). Old revisions scaled to 0 are left out. */
     private List<Map<String, Object>> replicaSets(Scope scope, String st, String et, List<String> ns) throws IOException {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> r : replicaSetRows(scope, st, et, ns)) {
             long desired = num(r.get("desired"));
-            if (desired == 0 || r.get("deployment") != null) continue;
+            if (desired == 0) continue;
             long ready = num(r.get("ready"));
             finish(r, "ReplicaSet", desired, ready, ready < desired ? "Degraded" : "Healthy",
                     ready < desired ? ready + " of " + desired + " replicas ready" : null);

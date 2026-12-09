@@ -1,5 +1,0 @@
-# Created at 2026-12-07T08:20:26.818
-Boot Manifest-JAR contains absolute paths in classpath 'D:\downloads\netraa_apm_latest\netraa_apm\Backend\kubernetes-service\target\test-classes'
-Hint: <argLine>-Djdk.net.URLClassPath.disableClassPathURLCheck=true</argLine>
-'other' has different root
-
